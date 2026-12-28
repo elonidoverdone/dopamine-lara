@@ -99,6 +99,54 @@ jobs:
           export THEOS="${BASEDIR}/theos"
           gmake -j$(sysctl -n hw.logicalcpu) NIGHTLY=1
 
+      - name: Build lara-f2 exploit framework
+        run: |
+          set -ex
+          cd Application/Dopamine/Exploits/lara_f2
+          make clean all
+
+      - name: Inject lara-f2 into IPA
+        run: |
+          set -ex
+          cd Application
+          # Find the IPA/tipa
+          IPA=""
+          if [ -f Dopamine.ipa ]; then IPA=Dopamine.ipa; fi
+          if [ -f Dopamine.tipa ]; then IPA=Dopamine.tipa; fi
+          if [ -z "$IPA" ]; then echo "No IPA found"; exit 1; fi
+
+          # Unzip, inject, rezip
+          mkdir -p inject_tmp
+          cd inject_tmp
+          unzip -o "../$IPA"
+
+          APP=$(find Payload -maxdepth 1 -name "*.app" -type d | head -1)
+          FW="$APP/Frameworks"
+          mkdir -p "$FW/laraf2.framework"
+
+          # Copy framework
+          cp ../Dopamine/Exploits/lara_f2/laraf2.framework/* "$FW/laraf2.framework/"
+
+          # Copy lara-f2 dylibs
+          cp ../../lara-f2-lib/*.dylib "$FW/"
+
+          # Copy HWX templates
+          cp ../../lara-f2-kexploit/*.hwx "$APP/" 2>/dev/null || true
+
+          # Copy profile
+          cp ../../lara-f2-kexploit/*.json "$APP/" 2>/dev/null || true
+
+          # Re-sign
+          ldid -S "$FW/laraf2.framework/laraf2" 2>/dev/null || codesign --force --sign - "$FW/laraf2.framework/laraf2"
+          for dylib in "$FW"/*.dylib; do
+            ldid -S "$dylib" 2>/dev/null || codesign --force --sign - "$dylib"
+          done
+
+          # Repackage
+          zip -r "../$IPA" Payload/
+          cd ..
+          rm -rf inject_tmp
+
       - name: Upload Artifact
         id: dopamine-latest-upload
         uses: actions/upload-artifact@main
@@ -106,3 +154,4 @@ jobs:
           name: Dopamine
           path: |
             ${{ github.workspace }}/Application/Dopamine.ipa
+            ${{ github.workspace }}/Application/Dopamine.tipa
